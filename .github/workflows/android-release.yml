@@ -54,12 +54,23 @@ jobs:
         run: |
           echo '::error::Set SIGNING_KEYSTORE_BASE64 before publishing a version tag.'
           exit 1
+      - name: Cache Robolectric android-all jars
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-4.14.1-sdk28
       - name: Test, lint and build Release
         env:
           SIGNING_STORE_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.SIGNING_STORE_PASSWORD || '' }}
           SIGNING_KEY_ALIAS: ${{ github.event_name != 'pull_request' && (vars.SIGNING_KEY_ALIAS || secrets.SIGNING_KEY_ALIAS) || '' }}
           SIGNING_KEY_PASSWORD: ${{ github.event_name != 'pull_request' && secrets.SIGNING_KEY_PASSWORD || '' }}
-        run: ./gradlew --no-daemon :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew --no-daemon :app:testReleaseUnitTest :app:lintRelease :app:assembleRelease && exit 0
+            echo "::warning::Attempt $attempt failed; retrying (Robolectric downloads its SDK jar from Maven Central)."
+            sleep 20
+          done
+          exit 1
       - name: Verify and package APK
         id: package
         env:

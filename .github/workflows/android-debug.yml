@@ -40,8 +40,19 @@ jobs:
           fi
           mkdir -p signing
           printf '%s' "$DEBUG_KEYSTORE_BASE64" | base64 --decode > signing/tingjian-debug.keystore
+      - name: Cache Robolectric android-all jars
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-4.14.1-sdk28
       - name: Unit tests and build Debug
-        run: ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug
+        run: |
+          for attempt in 1 2 3; do
+            ./gradlew --no-daemon :app:testDebugUnitTest :app:assembleDebug && exit 0
+            echo "::warning::Attempt $attempt failed; retrying (Robolectric downloads its SDK jar from Maven Central)."
+            sleep 20
+          done
+          exit 1
       - name: Upload Debug APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
