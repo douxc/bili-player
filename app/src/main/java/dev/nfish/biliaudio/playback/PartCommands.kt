@@ -14,6 +14,11 @@ object PartCommands {
     val previous = SessionCommand("dev.nfish.biliaudio.PREVIOUS_PART", Bundle.EMPTY)
     val next = SessionCommand("dev.nfish.biliaudio.NEXT_PART", Bundle.EMPTY)
     val retry = SessionCommand("dev.nfish.biliaudio.RETRY_PART", Bundle.EMPTY)
+    val playQueue = SessionCommand("dev.nfish.biliaudio.PLAY_QUEUE", Bundle.EMPTY)
+    val queueNext = SessionCommand("dev.nfish.biliaudio.QUEUE_NEXT", Bundle.EMPTY)
+    val queuePrevious = SessionCommand("dev.nfish.biliaudio.QUEUE_PREVIOUS", Bundle.EMPTY)
+    const val QUEUE = "queue_bvids"
+    const val QUEUE_INDEX = "queue_index"
     const val DETAIL = "video_detail"
     const val CID = "cid"
     const val POSITION = "position_ms"
