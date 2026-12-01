@@ -36,7 +36,7 @@ data class ScreenState(
     val searchError: String? = null, val detailLoading: String? = null, val detail: VideoDetail? = null,
     val loggedIn: Boolean = false, val loginOpen: Boolean = false, val qr: QrSession? = null,
     val loginMessage: String = "正在生成二维码…", val loginExpired: Boolean = false,
-    val showFavorites: Boolean = false
+    val showFavorites: Boolean = false, val searchOpen: Boolean = false
 )
 data class PlayerState(
     val connected: Boolean = false, val mediaId: String = "", val title: String = "", val author: String = "",
@@ -102,6 +102,18 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         canRetry.value = parts.value.part != null
     }
     fun query(value: String) { _screen.update { it.copy(query = value) } }
+    fun openSearch() { _screen.update { it.copy(searchOpen = true, showFavorites = false) } }
+    fun closeSearch() {
+        searchJob?.cancel()
+        searchEpoch++
+        _screen.update {
+            it.copy(
+                searchOpen = false, query = "", searched = "", videos = emptyList(),
+                loading = false, page = 0, hasMore = false, searchError = null
+            )
+        }
+    }
+    fun clearQuery() { _screen.update { it.copy(query = "") } }
     fun search(more: Boolean = false) {
         if (more && (_screen.value.loading || !_screen.value.hasMore)) return
         val keyword = if (more) _screen.value.searched else _screen.value.query.trim()
@@ -143,7 +155,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
     fun toggleFavorite(video: Video) = favoriteStore.toggle(video)
-    fun showFavorites(value: Boolean) { _screen.update { it.copy(showFavorites = value) } }
+    fun showFavorites(value: Boolean) {
+        _screen.update { it.copy(showFavorites = value, searchOpen = if (value) false else it.searchOpen) }
+    }
     /** Plays favorites in saved order starting at [index]; the service continues through the rest. */
     fun playFavorites(index: Int = 0) {
         val list = favorites.value

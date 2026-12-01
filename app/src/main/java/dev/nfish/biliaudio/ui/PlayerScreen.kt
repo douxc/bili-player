@@ -11,9 +11,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
 import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.automirrored.outlined.VolumeDown
@@ -24,9 +26,13 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -64,7 +70,13 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
     val favoriteIds = favorites.map { it.bvid }.toSet()
     val canRetry by vm.canRetry.collectAsStateWithLifecycle()
     val focus = LocalFocusManager.current
+    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     var confirmLogout by remember { mutableStateOf(false) }
+    var playerExpanded by remember { mutableStateOf(false) }
+    val hasActiveItem = parts.part != null || resolving
+    LaunchedEffect(hasActiveItem) {
+        if (!hasActiveItem) playerExpanded = false
+    }
     val dark = isSystemInDarkTheme()
     val colors = if (dark) darkColorScheme(primary = Color(0xFF9CD8C3),
         background = Color(0xFF101614), surface = Color(0xFF18211D), surfaceContainer = Color(0xFF202B25))
@@ -74,59 +86,48 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
     MaterialTheme(colorScheme = colors) {
         Scaffold(containerColor = colors.background,
             topBar = {
-                Row(Modifier.fillMaxWidth().statusBarsPadding().padding(start = 22.dp, end = 12.dp, top = 16.dp, bottom = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(42.dp).clip(RoundedCornerShape(13.dp)).background(colors.primary), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Outlined.Headphones, null, tint = colors.onPrimary)
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text("听见", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                        Text("B站音频 · 在线听", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-                    }
-                    IconButton(onClick = { vm.showFavorites(!screen.showFavorites) }) {
-                        Icon(if (screen.showFavorites) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
-                            if (screen.showFavorites) "返回搜索" else "我的收藏", tint = colors.primary)
-                    }
-                    TextButton(onClick = { if (screen.loggedIn) confirmLogout = true else vm.openLogin() }) {
-                        Icon(Icons.Outlined.AccountCircle, null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(5.dp)); Text(if (screen.loggedIn) "已登录" else "登录")
-                    }
-                }
+                CompactTopBar(
+                    searchOpen = screen.searchOpen,
+                    query = screen.query,
+                    showFavorites = screen.showFavorites,
+                    loggedIn = screen.loggedIn,
+                    onOpenSearch = vm::openSearch,
+                    onCloseSearch = vm::closeSearch,
+                    onQueryChange = vm::query,
+                    onClearQuery = vm::clearQuery,
+                    onSearch = { vm.search() },
+                    onToggleFavorites = { vm.showFavorites(!screen.showFavorites) },
+                    onAccountClick = { if (screen.loggedIn) confirmLogout = true else vm.openLogin() }
+                )
             },
             bottomBar = {
-                Column(Modifier.navigationBarsPadding()) {
-                    if (error != null) {
-                        Surface(color = colors.errorContainer, modifier = Modifier.fillMaxWidth()) {
-                            Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(error.orEmpty(), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), color = colors.onErrorContainer)
-                                if (canRetry) TextButton(onClick = vm::retryPlayback, enabled = !resolving) { Text("重试") }
+                if (!imeVisible) {
+                    Column(Modifier.navigationBarsPadding()) {
+                        if (error != null) {
+                            Surface(color = colors.errorContainer, modifier = Modifier.fillMaxWidth()) {
+                                Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(error.orEmpty(), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), color = colors.onErrorContainer)
+                                    if (canRetry) TextButton(onClick = vm::retryPlayback, enabled = !resolving) { Text("重试") }
+                                }
                             }
                         }
+                        MiniPlayerBar(
+                            state = player,
+                            parts = parts,
+                            resolving = resolving,
+                            queue = queue,
+                            toggle = vm::togglePlay,
+                            next = vm::nextPart,
+                            onExpand = { playerExpanded = true }
+                        )
                     }
-                    PlayerPanel(player, parts, volume, resolving, vm::togglePlay, vm::seek,
-                        vm::repeat, vm::stop, vm::previousPart, vm::nextPart, vm::openCurrentParts,
-                        vm::musicVolume, vm::toggleMusicMute, queue,
-                        parts.detail?.video?.let { it.bvid in favoriteIds } == true,
-                        { parts.detail?.video?.let(vm::toggleFavorite) })
                 }
             }
         ) { padding ->
-            Column(Modifier.fillMaxSize().padding(padding).imePadding()) {
-                OutlinedTextField(value = screen.query, onValueChange = vm::query,
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp),
-                    placeholder = { Text("搜索歌曲、歌手或 BV 号", style = MaterialTheme.typography.bodyMedium) },
-                    singleLine = true, shape = RoundedCornerShape(18.dp),
-                    leadingIcon = { Icon(Icons.Outlined.Search, null) },
-                    trailingIcon = {
-                        IconButton(onClick = { focus.clearFocus(); vm.search() }, enabled = screen.query.isNotBlank()) {
-                            Icon(Icons.AutoMirrored.Outlined.ArrowForward, "搜索", tint = colors.primary)
-                        }
-                    }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); vm.search() }))
-                if (!player.connected) Text("正在连接播放器…", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.bodySmall)
+            Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
+                if (!player.connected) Text("正在连接播放器…", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
                 if (screen.showFavorites) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically) {
                         Text("我的收藏 · ${favorites.size}", Modifier.weight(1f),
                             style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
@@ -138,8 +139,8 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
                     }
                     if (favorites.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         Text("还没有收藏，点击视频右侧的 ♡ 添加", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                    } else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    } else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         itemsIndexed(favorites, key = { _, v -> v.bvid }) { i, video ->
                             VideoRow(video, queue.active && queue.bvids[queue.index] == video.bvid,
                                 false, player.connected, favorite = true, onFavorite = { vm.toggleFavorite(video) }) {
@@ -150,20 +151,20 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
                 } else {
                 if (screen.videos.isEmpty() && !screen.loading && history.isNotEmpty()) {
                     if (screen.searchError != null) {
-                        Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+                        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             Text(screen.searchError.orEmpty(), Modifier.weight(1f),
                                 style = MaterialTheme.typography.bodySmall, color = colors.error)
                             TextButton(onClick = { focus.clearFocus(); vm.search() }) { Text("重新搜索") }
                         }
                     } else if (screen.searched.isNotEmpty()) {
-                        Text("没有找到相关视频", Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                        Text("没有找到相关视频", Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                             style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
                     }
-                    Text("最近播放", Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
+                    Text("最近播放", Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                         style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
-                    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(history, key = { it.key }) { entry ->
                             val video = entry.video.copy(duration = "P${entry.part.number} · ${entry.part.title}")
                             VideoRow(video, parts.mediaId == entry.key,
@@ -187,16 +188,16 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
                                 Spacer(Modifier.height(16.dp))
                                 Text(if (screen.searched.isEmpty()) "找一首，此刻想听的歌" else "没有找到相关视频", style = MaterialTheme.typography.titleMedium)
                                 Spacer(Modifier.height(8.dp))
-                                Text(if (screen.searched.isEmpty()) "输入关键词，或直接粘贴 B站视频链接" else "换一个关键词再试", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                                Text(if (screen.searched.isEmpty()) "点击右上角搜索，或直接粘贴 B站视频链接" else "换一个关键词再试", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                             }
                         }
                     }
                 } else {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text("搜索结果", style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
                         Text("${screen.videos.size} 个视频", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
                     }
-                    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(screen.videos, key = { it.bvid }) { video ->
                             VideoRow(video, parts.detail?.video?.bvid == video.bvid, screen.detailLoading == video.bvid,
                                 player.connected, favorite = video.bvid in favoriteIds,
@@ -214,6 +215,27 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
                 }
             }
             }
+        }
+        if (playerExpanded && hasActiveItem) {
+            ExpandedPlayerSheet(
+                state = player,
+                parts = parts,
+                volume = volume,
+                resolving = resolving,
+                queue = queue,
+                favorite = parts.detail?.video?.let { it.bvid in favoriteIds } == true,
+                toggle = vm::togglePlay,
+                seek = vm::seek,
+                repeat = vm::repeat,
+                stop = { vm.stop(); playerExpanded = false },
+                previous = vm::previousPart,
+                next = vm::nextPart,
+                openParts = { playerExpanded = false; vm.openCurrentParts() },
+                setVolume = vm::musicVolume,
+                toggleMute = vm::toggleMusicMute,
+                toggleFavorite = { parts.detail?.video?.let(vm::toggleFavorite) },
+                onDismiss = { playerExpanded = false }
+            )
         }
         screen.detail?.let { detail ->
             val currentIndex = if (parts.detail?.video?.bvid == detail.video.bvid) parts.index else -1
@@ -255,102 +277,359 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
 }
 
 @Composable
-private fun VideoRow(video: Video, selected: Boolean, loading: Boolean, enabled: Boolean,
-    favorite: Boolean = false, onFavorite: (() -> Unit)? = null, onClick: () -> Unit) {
+private fun CompactTopBar(
+    searchOpen: Boolean,
+    query: String,
+    showFavorites: Boolean,
+    loggedIn: Boolean,
+    onOpenSearch: () -> Unit,
+    onCloseSearch: () -> Unit,
+    onQueryChange: (String) -> Unit,
+    onClearQuery: () -> Unit,
+    onSearch: () -> Unit,
+    onToggleFavorites: () -> Unit,
+    onAccountClick: () -> Unit
+) {
     val colors = MaterialTheme.colorScheme
-    Surface(shape = RoundedCornerShape(16.dp), color = if (selected) colors.secondaryContainer else colors.surface,
-        modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick)) {
-        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            AsyncImage(model = video.cover, contentDescription = null, contentScale = ContentScale.Crop,
-                modifier = Modifier.size(64.dp).clip(RoundedCornerShape(10.dp)).background(colors.surfaceContainer))
-            Spacer(Modifier.width(13.dp))
-            Column(Modifier.weight(1f)) {
-                Text(video.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Spacer(Modifier.height(5.dp))
-                Text("${video.author} · ${video.duration}", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+    val focus = LocalFocusManager.current
+    if (searchOpen) {
+        val focusRequester = remember { FocusRequester() }
+        LaunchedEffect(Unit) { focusRequester.requestFocus() }
+        Row(
+            Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 52.dp).padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = { focus.clearFocus(); onCloseSearch() }) {
+                Icon(Icons.AutoMirrored.Outlined.ArrowBack, "返回")
             }
-            if (onFavorite != null) IconButton(onClick = onFavorite, modifier = Modifier.size(36.dp)) {
-                Icon(if (favorite) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
-                    if (favorite) "取消收藏" else "收藏", tint = colors.primary)
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = colors.surfaceContainer,
+                modifier = Modifier.weight(1f).height(40.dp)
+            ) {
+                Row(
+                    Modifier.fillMaxSize().padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Outlined.Search, null, tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                        if (query.isEmpty()) {
+                            Text(
+                                "搜索歌曲、歌手或 BV 号",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        BasicTextField(
+                            value = query,
+                            onValueChange = onQueryChange,
+                            singleLine = true,
+                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = colors.onSurface),
+                            cursorBrush = SolidColor(colors.primary),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); onSearch() }),
+                            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
+                        )
+                    }
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { onClearQuery(); focusRequester.requestFocus() }, modifier = Modifier.size(28.dp)) {
+                            Icon(Icons.Outlined.Close, "清空", tint = colors.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                    if (query.isNotBlank()) {
+                        IconButton(onClick = { focus.clearFocus(); onSearch() }, modifier = Modifier.size(32.dp)) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowForward, "搜索", tint = colors.primary, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
             }
             Spacer(Modifier.width(4.dp))
-            if (loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            else Icon(if (selected) Icons.Outlined.GraphicEq else Icons.Outlined.PlayCircleOutline,
-                if (selected) "当前播放" else "播放", tint = colors.primary, modifier = Modifier.size(25.dp))
+        }
+    } else {
+        Row(
+            Modifier.fillMaxWidth().statusBarsPadding().heightIn(min = 52.dp).padding(horizontal = 12.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)).background(colors.primary),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Outlined.Headphones, null, tint = colors.onPrimary, modifier = Modifier.size(18.dp))
+            }
+            Spacer(Modifier.width(10.dp))
+            Text("听见", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            IconButton(onClick = onOpenSearch) {
+                Icon(Icons.Outlined.Search, "搜索", tint = colors.onSurfaceVariant)
+            }
+            IconButton(onClick = onToggleFavorites) {
+                Icon(
+                    if (showFavorites) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
+                    if (showFavorites) "返回" else "我的收藏",
+                    tint = colors.primary
+                )
+            }
+            TextButton(
+                onClick = onAccountClick,
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+            ) {
+                Icon(Icons.Outlined.AccountCircle, null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(if (loggedIn) "已登录" else "登录")
+            }
         }
     }
 }
 
 @Composable
-private fun PlayerPanel(state: PlayerState, parts: PartPlaybackState, volume: MusicVolume, resolving: Boolean,
-    toggle: () -> Unit, seek: (Long) -> Unit, repeat: () -> Unit, stop: () -> Unit,
-    previous: () -> Unit, next: () -> Unit, openParts: () -> Unit,
-    setVolume: (Float) -> Unit, toggleMute: () -> Unit, queue: QueueState,
-    favorite: Boolean, toggleFavorite: () -> Unit) {
+private fun VideoRow(video: Video, selected: Boolean, loading: Boolean, enabled: Boolean,
+    favorite: Boolean = false, onFavorite: (() -> Unit)? = null, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val hasItem = parts.part != null
+    Surface(shape = RoundedCornerShape(12.dp), color = if (selected) colors.secondaryContainer else colors.surface,
+        modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick)) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            AsyncImage(model = video.cover, contentDescription = null, contentScale = ContentScale.Crop,
+                modifier = Modifier.size(52.dp).clip(RoundedCornerShape(8.dp)).background(colors.surfaceContainer))
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(video.title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(2.dp))
+                Text("${video.author} · ${video.duration}", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (onFavorite != null) IconButton(onClick = onFavorite, modifier = Modifier.size(34.dp)) {
+                Icon(if (favorite) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
+                    if (favorite) "取消收藏" else "收藏", tint = colors.primary, modifier = Modifier.size(20.dp))
+            }
+            Spacer(Modifier.width(2.dp))
+            if (loading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            else Icon(if (selected) Icons.Outlined.GraphicEq else Icons.Outlined.PlayCircleOutline,
+                if (selected) "当前播放" else "播放", tint = colors.primary, modifier = Modifier.size(22.dp))
+        }
+    }
+}
+
+private data class PlaybackDisplay(
+    val hasItem: Boolean,
+    val title: String,
+    val author: String,
+    val cover: String,
+    val position: Long,
+    val duration: Long
+)
+
+private fun playbackDisplay(state: PlayerState, parts: PartPlaybackState, resolving: Boolean): PlaybackDisplay {
     val currentVideo = parts.detail?.video
-    val title = if (parts.part != null && currentVideo != null) {
+    val hasItem = parts.part != null
+    val title = if (hasItem && currentVideo != null) {
         if ((parts.detail?.parts?.size ?: 0) > 1) "${currentVideo.title} · ${parts.part?.title}" else currentVideo.title
     } else state.title
-    val position = if (state.mediaId == parts.mediaId && !resolving) state.position else 0
-    val duration = if (state.mediaId == parts.mediaId && !resolving) state.duration else 0
-    var dragged by remember(parts.mediaId) { mutableStateOf<Float?>(null) }
+    val matchesMedia = state.mediaId == parts.mediaId && !resolving
+    return PlaybackDisplay(
+        hasItem = hasItem,
+        title = title,
+        author = currentVideo?.author ?: state.author,
+        cover = currentVideo?.cover ?: state.cover,
+        position = if (matchesMedia) state.position else 0L,
+        duration = if (matchesMedia) state.duration else 0L
+    )
+}
+
+@Composable
+private fun MiniPlayerBar(
+    state: PlayerState,
+    parts: PartPlaybackState,
+    resolving: Boolean,
+    queue: QueueState,
+    toggle: () -> Unit,
+    next: () -> Unit,
+    onExpand: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val display = playbackDisplay(state, parts, resolving)
     Surface(color = colors.surface, tonalElevation = 2.dp, shadowElevation = 8.dp) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp)) {
-            if (!hasItem && !resolving) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 10.dp)) {
-                Icon(Icons.Outlined.Headphones, null, tint = colors.onSurfaceVariant)
-                Spacer(Modifier.width(12.dp)); Text("点击搜索结果开始播放", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        Column(Modifier.fillMaxWidth()) {
+            if (!display.hasItem && !resolving) {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Outlined.Headphones, null, tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text("点击搜索结果开始播放", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                }
             } else {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    AsyncImage(model = currentVideo?.cover ?: state.cover, contentDescription = null, contentScale = ContentScale.Crop,
-                        modifier = Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(colors.surfaceContainer))
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f).clickable(enabled = hasItem && state.connected, onClick = openParts)) {
-                        Text(title.ifEmpty { "正在加载音频…" }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(if (resolving) "正在获取音频…" else if (state.buffering) "正在缓冲…" else currentVideo?.author ?: state.author,
-                            style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    if (hasItem) IconButton(onClick = toggleFavorite, modifier = Modifier.size(36.dp)) {
-                        Icon(if (favorite) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
-                            if (favorite) "取消收藏" else "收藏", tint = colors.primary)
-                    }
-                    if (queue.active) Text("${queue.index + 1}/${queue.bvids.size} ",
-                        style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-                    Text("P${parts.part?.number ?: 1} / ${parts.detail?.parts?.size ?: 1}",
-                        modifier = Modifier.padding(start = 8.dp).clickable(enabled = hasItem && state.connected, onClick = openParts),
-                        style = MaterialTheme.typography.labelMedium, color = colors.primary)
+                if (resolving || state.buffering) {
+                    LinearProgressIndicator(Modifier.fillMaxWidth().height(2.dp))
+                } else {
+                    val progress = if (display.duration > 0) {
+                        (display.position.toFloat() / display.duration.toFloat()).coerceIn(0f, 1f)
+                    } else 0f
+                    LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().height(2.dp))
                 }
-                Slider(value = dragged ?: position.toFloat().coerceIn(0f, duration.toFloat().coerceAtLeast(1f)),
-                    onValueChange = { dragged = it }, onValueChangeFinished = { dragged?.let { seek(it.toLong()) }; dragged = null },
-                    valueRange = 0f..duration.toFloat().coerceAtLeast(1f), enabled = duration > 0 && !resolving,
-                    modifier = Modifier.fillMaxWidth().height(30.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(formatTime(dragged?.toLong() ?: position), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                    Text(formatTime(duration), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                }
-                MusicVolumeRow(volume, state.connected, setVolume, toggleMute)
-                Row(Modifier.fillMaxWidth().padding(top = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = repeat, enabled = hasItem && state.connected) {
-                        Icon(Icons.Outlined.RepeatOne, "单曲循环", tint = if (state.repeat) colors.primary else colors.onSurfaceVariant.copy(alpha = .5f))
+                Row(
+                    Modifier.fillMaxWidth().clickable(onClick = onExpand).padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    AsyncImage(
+                        model = display.cover,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)).background(colors.surfaceContainer)
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            display.title.ifEmpty { "正在加载音频…" },
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        val subtitle = when {
+                            resolving -> "正在获取音频…"
+                            state.buffering -> "正在缓冲…"
+                            else -> {
+                                val partCount = parts.detail?.parts?.size ?: 0
+                                val partLabel = if (partCount > 1) "P${parts.part?.number ?: 1}/$partCount" else null
+                                listOfNotNull(display.author.takeIf { it.isNotBlank() }, partLabel).joinToString(" · ")
+                            }
+                        }
+                        Text(
+                            subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    IconButton(onClick = previous, enabled = (parts.hasPrevious || queue.hasPrevious) && state.connected) {
-                        Icon(Icons.Outlined.SkipPrevious, "上一 P")
-                    }
-                    FilledIconButton(onClick = toggle, enabled = hasItem && !resolving, modifier = Modifier.size(52.dp)) {
-                        Icon(if (state.playing || state.buffering) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
-                            if (state.playing || state.buffering) "暂停" else "播放", modifier = Modifier.size(30.dp))
+                    IconButton(onClick = toggle, enabled = display.hasItem && !resolving) {
+                        Icon(
+                            if (state.playing || state.buffering) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                            if (state.playing || state.buffering) "暂停" else "播放"
+                        )
                     }
                     IconButton(onClick = next, enabled = (parts.hasNext || queue.hasNext) && state.connected) {
                         Icon(Icons.Outlined.SkipNext, "下一 P")
                     }
-                    IconButton(onClick = stop, enabled = hasItem && state.connected) {
-                        Icon(Icons.Outlined.Close, "停止播放")
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ExpandedPlayerSheet(
+    state: PlayerState,
+    parts: PartPlaybackState,
+    volume: MusicVolume,
+    resolving: Boolean,
+    queue: QueueState,
+    favorite: Boolean,
+    toggle: () -> Unit,
+    seek: (Long) -> Unit,
+    repeat: () -> Unit,
+    stop: () -> Unit,
+    previous: () -> Unit,
+    next: () -> Unit,
+    openParts: () -> Unit,
+    setVolume: (Float) -> Unit,
+    toggleMute: () -> Unit,
+    toggleFavorite: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val display = playbackDisplay(state, parts, resolving)
+    var dragged by remember(parts.mediaId) { mutableStateOf<Float?>(null) }
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 20.dp, vertical = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AsyncImage(
+                    model = display.cover,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)).background(colors.surfaceContainer)
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f).clickable(enabled = display.hasItem && state.connected, onClick = openParts)) {
+                    Text(
+                        display.title.ifEmpty { "正在加载音频…" },
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        if (resolving) "正在获取音频…" else if (state.buffering) "正在缓冲…" else display.author,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (display.hasItem) {
+                    IconButton(onClick = toggleFavorite, modifier = Modifier.size(36.dp)) {
+                        Icon(
+                            if (favorite) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
+                            if (favorite) "取消收藏" else "收藏",
+                            tint = colors.primary
+                        )
                     }
+                }
+                if (queue.active) {
+                    Text(
+                        "${queue.index + 1}/${queue.bvids.size} ",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colors.onSurfaceVariant
+                    )
+                }
+                Text(
+                    "P${parts.part?.number ?: 1} / ${parts.detail?.parts?.size ?: 1}",
+                    modifier = Modifier.padding(start = 8.dp).clickable(enabled = display.hasItem && state.connected, onClick = openParts),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = colors.primary
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Slider(
+                value = dragged ?: display.position.toFloat().coerceIn(0f, display.duration.toFloat().coerceAtLeast(1f)),
+                onValueChange = { dragged = it },
+                onValueChangeFinished = { dragged?.let { seek(it.toLong()) }; dragged = null },
+                valueRange = 0f..display.duration.toFloat().coerceAtLeast(1f),
+                enabled = display.duration > 0 && !resolving,
+                modifier = Modifier.fillMaxWidth().height(30.dp)
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(formatTime(dragged?.toLong() ?: display.position), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+                Text(formatTime(display.duration), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+            }
+            MusicVolumeRow(volume, state.connected, setVolume, toggleMute)
+            Row(
+                Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = repeat, enabled = display.hasItem && state.connected) {
+                    Icon(Icons.Outlined.RepeatOne, "单曲循环", tint = if (state.repeat) colors.primary else colors.onSurfaceVariant.copy(alpha = .5f))
+                }
+                IconButton(onClick = previous, enabled = (parts.hasPrevious || queue.hasPrevious) && state.connected) {
+                    Icon(Icons.Outlined.SkipPrevious, "上一 P")
+                }
+                FilledIconButton(onClick = toggle, enabled = display.hasItem && !resolving, modifier = Modifier.size(52.dp)) {
+                    Icon(
+                        if (state.playing || state.buffering) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                        if (state.playing || state.buffering) "暂停" else "播放",
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+                IconButton(onClick = next, enabled = (parts.hasNext || queue.hasNext) && state.connected) {
+                    Icon(Icons.Outlined.SkipNext, "下一 P")
+                }
+                IconButton(onClick = stop, enabled = display.hasItem && state.connected) {
+                    Icon(Icons.Outlined.Close, "停止播放")
                 }
             }
         }
