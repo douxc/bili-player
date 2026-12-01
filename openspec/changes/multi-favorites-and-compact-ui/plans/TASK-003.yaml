@@ -16,6 +16,7 @@ task:
   scope:
     allowed_paths:
       - app/src/main/java/dev/nfish/biliaudio/data/Favorites.kt
+      - app/src/test/java/dev/nfish/biliaudio/data/FavoritesTest.kt
       - app/src/main/java/dev/nfish/biliaudio/ui/PlayerViewModel.kt
       - app/src/main/java/dev/nfish/biliaudio/ui/PlayerScreen.kt
     forbidden_paths:
