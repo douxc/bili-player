@@ -1,0 +1,53 @@
+task:
+  id: TASK-001
+  project_id: bili-player
+  change_id: multi-favorites-and-compact-ui
+  type: implementation
+  verification_mode: tdd
+  assignee_role: implementer
+  goal: "Upgrade Favorites data store to support multiple named local favorite lists with backward-compatible v1-to-v2 migration and comprehensive unit tests"
+
+  inputs:
+    spec: openspec/changes/multi-favorites-and-compact-ui/specs/multi-favorites/spec.md
+    design: openspec/changes/multi-favorites-and-compact-ui/design.md
+    depends_on: []
+
+  scope:
+    allowed_paths:
+      - app/src/main/java/dev/nfish/biliaudio/data/Favorites.kt
+      - app/src/test/java/dev/nfish/biliaudio/data/FavoritesTest.kt
+    forbidden_paths:
+      - openspec/**
+      - .agent-workflow/**
+      - plans/**
+      - gradle/libs.versions.toml
+
+  contracts:
+    - "Define data class FavoriteList(val id: String, val name: String, val videos: List<Video>) and Favorites.DEFAULT_LIST_ID = \"default\", Favorites.DEFAULT_LIST_NAME = \"默认收藏\""
+    - "Expose val lists: StateFlow<List<FavoriteList>> always containing the default list, and keep val entries: StateFlow<List<Video>> synced to the default list temporarily so existing UI compiles until TASK-003"
+    - "Provide @Synchronized createList(name), renameList(listId, newName), deleteList(listId), toggle(video, listId = DEFAULT_LIST_ID), setMemberships(video, listIds), and removeFromList(listId, bvid)"
+    - "Decode legacy v1 JSON array into default list; decode v2 JSON object with validation and deduplication; safely recover from blank/corrupted/throwing storage"
+
+  acceptance:
+    - "Legacy v1 JSON array migrates to DEFAULT_LIST_ID with videos preserved in order"
+    - "Blank/corrupted/throwing storage initializes with an empty default list"
+    - "createList, renameList, deleteList enforce non-blank trimmed names and protect DEFAULT_LIST_ID from deletion"
+    - "toggle, setMemberships, and removeFromList update lists atomically, preserve video order, deduplicate by bvid, and persist v2 JSON"
+    - "All unit tests in FavoritesTest and existing test suite pass"
+
+  gates:
+    - path_acl_check
+    - typecheck
+    - lint
+    - unit_tests
+
+  review:
+    trigger: high_risk_only
+    optional_gates:
+      - spec_compliance_review
+      - diff_audit
+
+  on_ambiguity: BLOCK
+  on_contract_conflict: ESCALATE
+  max_retries: 2
+  completion: DETERMINISTIC_GATES_PASS

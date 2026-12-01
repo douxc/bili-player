@@ -1,0 +1,55 @@
+task:
+  id: TASK-002
+  project_id: bili-player
+  change_id: multi-favorites-and-compact-ui
+  type: implementation
+  verification_mode: direct_check
+  assignee_role: implementer
+  goal: "Fix IME opaque overlay bug, replace permanent search field with compact in-navbar expandable search, and collapse PlayerPanel into a compact MiniPlayerBar with expandable ModalBottomSheet"
+
+  inputs:
+    spec: openspec/changes/multi-favorites-and-compact-ui/specs/compact-ui-and-ime/spec.md
+    design: openspec/changes/multi-favorites-and-compact-ui/design.md
+    depends_on:
+      - TASK-001
+
+  scope:
+    allowed_paths:
+      - app/src/main/AndroidManifest.xml
+      - app/src/main/java/dev/nfish/biliaudio/ui/PlayerViewModel.kt
+      - app/src/main/java/dev/nfish/biliaudio/ui/PlayerScreen.kt
+    forbidden_paths:
+      - openspec/**
+      - .agent-workflow/**
+      - plans/**
+      - gradle/libs.versions.toml
+
+  contracts:
+    - "AndroidManifest.xml sets android:windowSoftInputMode=\"adjustResize\" on MainActivity"
+    - "PlayerScreen Scaffold content uses .padding(padding).consumeWindowInsets(padding).imePadding() and hides bottomBar while IME is visible"
+    - "TopBar is a compact single row (~52-56dp) with a search icon that expands an auto-focused in-navbar search field (back, clear, search actions); permanent OutlinedTextField is removed"
+    - "Bottom playback UI defaults to a compact MiniPlayerBar (thin progress bar, cover, title/status, play/pause, next) that opens a ModalBottomSheet with full playback controls on tap"
+    - "VideoRow uses compact padding and 52dp thumbnail to maximize visible list items"
+
+  acceptance:
+    - "No permanent search bar in content Column; tapping navbar search icon opens in-navbar search and focuses input"
+    - "No opaque keyboard-height gap when search input is focused"
+    - "MiniPlayerBar is compact and tapping it opens full controls sheet (seek, volume, repeat, prev/play/next/stop, favorite, parts)"
+    - "compileDebugKotlin, lintDebug, and testDebugUnitTest pass"
+
+  gates:
+    - path_acl_check
+    - typecheck
+    - lint
+    - unit_tests
+
+  review:
+    trigger: high_risk_only
+    optional_gates:
+      - spec_compliance_review
+      - diff_audit
+
+  on_ambiguity: BLOCK
+  on_contract_conflict: ESCALATE
+  max_retries: 2
+  completion: DETERMINISTIC_GATES_PASS

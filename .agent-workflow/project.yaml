@@ -1,0 +1,48 @@
+project:
+  id: bili-player
+  name: "bili-player"
+  type: android
+  workflow_plugin: "spec-driven-workflow"
+  workflow_version: "1.3.0"
+
+models:
+  quota_policy:
+    opus_weekly_reserve_percent: 25
+    argon_weekly_reserve_percent: 15
+
+  architect:
+    explore_primary: "gemini-4-hydrogen-medium"
+    explore_fallback: "gemini-4-hydrogen-high"
+    design_primary: "gemini-4-hydrogen-high"
+    design_fallback: "claude-opus-5-5-medium"
+    plan_primary: "gemini-4-hydrogen-medium"
+    plan_fallback: "gemini-4-hydrogen-high"
+
+  spec_audit:
+    trigger: "high_risk_only"
+    primary: "claude-opus-5-5-medium"
+    architecture_reserve: "gemini-4-argon-medium"
+
+  implementer:
+    locked_model: "gemini-3.8-flash-medium"
+
+  reviewer:
+    trigger: "high_risk_only"
+    primary: "gemini-4-hydrogen-high"
+    cross_family_audit: "claude-opus-5-5-medium"
+
+  escalation:
+    level_1_hydrogen_xhigh: "gemini-4-hydrogen-xhigh"
+    level_2_opus_high: "claude-opus-5-5-high"
+    level_3_argon_high: "gemini-4-argon-high"
+
+commands:
+  typecheck: "./gradlew compileDebugKotlin"
+  lint: "./gradlew lintDebug"
+  unit_test: "./gradlew testDebugUnitTest"
+  contract_test: "skip"
+
+protected_paths:
+  - "openspec/**"
+  - ".agent-workflow/**"
+  - "gradle/libs.versions.toml"

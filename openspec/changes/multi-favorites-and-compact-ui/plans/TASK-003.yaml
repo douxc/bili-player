@@ -1,0 +1,54 @@
+task:
+  id: TASK-003
+  project_id: bili-player
+  change_id: multi-favorites-and-compact-ui
+  type: implementation
+  verification_mode: direct_check
+  assignee_role: implementer
+  goal: "Wire multi-favorites management, per-list sequential playback, and multi-list favorite picker sheet into PlayerViewModel and PlayerScreen, and remove transitional Favorites.entries"
+
+  inputs:
+    spec: openspec/changes/multi-favorites-and-compact-ui/specs/multi-favorites/spec.md
+    design: openspec/changes/multi-favorites-and-compact-ui/design.md
+    depends_on:
+      - TASK-002
+
+  scope:
+    allowed_paths:
+      - app/src/main/java/dev/nfish/biliaudio/data/Favorites.kt
+      - app/src/main/java/dev/nfish/biliaudio/ui/PlayerViewModel.kt
+      - app/src/main/java/dev/nfish/biliaudio/ui/PlayerScreen.kt
+    forbidden_paths:
+      - openspec/**
+      - .agent-workflow/**
+      - plans/**
+      - gradle/libs.versions.toml
+
+  contracts:
+    - "PlayerViewModel exposes favoriteLists, activeFavoriteListId, selectFavoriteList, createFavoriteList, renameFavoriteList, deleteFavoriteList, toggleFavorite(video, listId), and playFavoriteList(listId, index)"
+    - "Favorites view shows horizontal FilterChip selector for all lists + '+ 新建' chip, plus active list header with '顺序播放', rename, and delete (hidden for DEFAULT_LIST_ID)"
+    - "Tapping favorite heart on any video toggles directly when only 1 list exists, or opens a ModalBottomSheet checkbox picker (with inline '+ 新建收藏列表' that also adds the video) when >1 lists exist"
+    - "Remove transitional Favorites.entries from Favorites.kt so zero dead code remains"
+
+  acceptance:
+    - "Users can create, switch, rename, and delete (non-default) local favorite lists"
+    - "Favorite icon is filled when video belongs to any list; multi-list picker toggles membership per list"
+    - "Sequential playback plays only the active favorite list from the selected index"
+    - "compileDebugKotlin, lintDebug, and testDebugUnitTest pass"
+
+  gates:
+    - path_acl_check
+    - typecheck
+    - lint
+    - unit_tests
+
+  review:
+    trigger: high_risk_only
+    optional_gates:
+      - spec_compliance_review
+      - diff_audit
+
+  on_ambiguity: BLOCK
+  on_contract_conflict: ESCALATE
+  max_retries: 2
+  completion: DETERMINISTIC_GATES_PASS
