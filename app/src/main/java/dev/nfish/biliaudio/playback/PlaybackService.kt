@@ -25,6 +25,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import dev.nfish.biliaudio.BiliAudioApp
 import dev.nfish.biliaudio.MainActivity
 import dev.nfish.biliaudio.data.AudioStream
+import dev.nfish.biliaudio.data.BvidInput
 import dev.nfish.biliaudio.data.VideoDetail
 import dev.nfish.biliaudio.data.HistoryEntry
 import kotlinx.coroutines.CoroutineScope
@@ -47,6 +48,28 @@ class PlaybackService : MediaSessionService() {
     private lateinit var volumeFader: VolumeFader
     private var volumeSaveJob: Job? = null
     private var recordedMediaId: String? = null
+    private var queueJob: Job? = null
+
+    private fun setQueue(state: QueueState) { PlaybackStatus.queue.value = state }
+    private fun clearQueue() { queueJob?.cancel(); setQueue(QueueState()) }
+    /** Loads video [index] of the favorites queue and starts its first part; failures skip forward. */
+    private fun playQueueAt(index: Int) {
+        val bvids = PlaybackStatus.queue.value.bvids
+        if (index !in bvids.indices) { clearQueue(); return }
+        setQueue(QueueState(bvids, index))
+        queueJob?.cancel()
+        queueJob = scope.launch {
+            try {
+                val detail = repository.detail(bvids[index])
+                parts.play(detail, detail.parts.first().cid)
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { playQueueAt(index + 1) }
+        }
+    }
+    private fun advanceQueue() {
+        val queue = PlaybackStatus.queue.value
+        if (queue.hasNext) playQueueAt(queue.index + 1) else clearQueue()
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -92,7 +115,7 @@ class PlaybackService : MediaSessionService() {
                     if (clear) player.clearMediaItems()
                 }
                 override fun replay() { player.seekTo(0); player.play() }
-                override fun finish() { player.playWhenReady = false }
+                override fun finish() { player.playWhenReady = false; advanceQueue() }
             })
         sessionPlayer = PartSessionPlayer(player, parts)
         scope.launch {
@@ -101,6 +124,11 @@ class PlaybackService : MediaSessionService() {
                 PlaybackStatus.parts.value = state
                 PlaybackStatus.resolving.value = state.loading
                 PlaybackStatus.error.value = state.error
+                // A video that failed to play must not stall the queue.
+                val queue = PlaybackStatus.queue.value
+                if (state.error != null && queue.active && state.detail?.video?.bvid == queue.bvids[queue.index]) {
+                    PlaybackStatus.error.value = null; advanceQueue()
+                }
             }
         }
         player.addListener(object : Player.Listener {
@@ -148,6 +176,7 @@ class PlaybackService : MediaSessionService() {
                         commands.add(VolumeCommands.set).add(VolumeCommands.toggleMute)
                         commands.add(PartCommands.play).add(PartCommands.select)
                             .add(PartCommands.previous).add(PartCommands.next).add(PartCommands.retry)
+                            .add(PartCommands.playQueue).add(PartCommands.queueNext).add(PartCommands.queuePrevious)
                     }
                     return MediaSession.ConnectionResult.accept(commands.build(),
                         MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
@@ -160,6 +189,26 @@ class PlaybackService : MediaSessionService() {
                 ): ListenableFuture<SessionResult> {
                     if (controller.packageName != packageName)
                         return Futures.immediateFuture(SessionResult(SessionError.ERROR_PERMISSION_DENIED))
+                    when (customCommand.customAction) {
+                        PartCommands.playQueue.customAction -> {
+                            saveHistoryProgress()
+                            val ids = args.getStringArrayList(PartCommands.QUEUE).orEmpty()
+                                .filter { BvidInput.extract(it) == it }
+                            val start = args.getInt(PartCommands.QUEUE_INDEX, 0)
+                            if (start !in ids.indices) return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
+                            setQueue(QueueState(ids, start)); playQueueAt(start)
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+                        PartCommands.queueNext.customAction, PartCommands.queuePrevious.customAction -> {
+                            val q = PlaybackStatus.queue.value
+                            val target = q.index + if (customCommand.customAction == PartCommands.queueNext.customAction) 1 else -1
+                            if (!q.active || target !in q.bvids.indices)
+                                return Futures.immediateFuture(SessionResult(SessionError.ERROR_BAD_VALUE))
+                            saveHistoryProgress(); playQueueAt(target)
+                            return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                        }
+                        PartCommands.play.customAction -> clearQueue()
+                    }
                     if (customCommand.customAction in listOf(PartCommands.play.customAction,
                             PartCommands.select.customAction, PartCommands.previous.customAction,
                             PartCommands.next.customAction, PartCommands.retry.customAction)) {
@@ -204,6 +253,7 @@ class PlaybackService : MediaSessionService() {
                 }
                 override fun onPlayerCommandRequest(session: MediaSession, controller: MediaSession.ControllerInfo, playerCommand: Int): Int {
                     if (playerCommand == Player.COMMAND_STOP) {
+                        clearQueue()
                         parts.stop()
                     }
                     return androidx.media3.session.SessionResult.RESULT_SUCCESS
@@ -247,6 +297,7 @@ class PlaybackService : MediaSessionService() {
         PlaybackStatus.resolving.value = false
         PlaybackStatus.error.value = null
         PlaybackStatus.parts.value = PartPlaybackState()
+        PlaybackStatus.queue.value = QueueState()
         super.onDestroy()
     }
 }

@@ -8,12 +8,14 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowForward
+import androidx.compose.material.icons.automirrored.outlined.PlaylistPlay
 import androidx.compose.material.icons.automirrored.outlined.VolumeDown
 import androidx.compose.material.icons.automirrored.outlined.VolumeOff
 import androidx.compose.material.icons.outlined.*
@@ -40,6 +42,7 @@ import coil.compose.AsyncImage
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.MultiFormatWriter
 import dev.nfish.biliaudio.data.Video
+import dev.nfish.biliaudio.playback.QueueState
 import dev.nfish.biliaudio.data.formatTime
 import dev.nfish.biliaudio.playback.MusicVolume
 import dev.nfish.biliaudio.playback.PartPlaybackState
@@ -56,6 +59,9 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
     val volume by vm.volume.collectAsStateWithLifecycle()
     val parts by vm.parts.collectAsStateWithLifecycle()
     val history by vm.history.collectAsStateWithLifecycle()
+    val favorites by vm.favorites.collectAsStateWithLifecycle()
+    val queue by vm.queue.collectAsStateWithLifecycle()
+    val favoriteIds = favorites.map { it.bvid }.toSet()
     val canRetry by vm.canRetry.collectAsStateWithLifecycle()
     val focus = LocalFocusManager.current
     var confirmLogout by remember { mutableStateOf(false) }
@@ -78,6 +84,10 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
                         Text("听见", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
                         Text("B站音频 · 在线听", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
                     }
+                    IconButton(onClick = { vm.showFavorites(!screen.showFavorites) }) {
+                        Icon(if (screen.showFavorites) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
+                            if (screen.showFavorites) "返回搜索" else "我的收藏", tint = colors.primary)
+                    }
                     TextButton(onClick = { if (screen.loggedIn) confirmLogout = true else vm.openLogin() }) {
                         Icon(Icons.Outlined.AccountCircle, null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(5.dp)); Text(if (screen.loggedIn) "已登录" else "登录")
@@ -96,7 +106,9 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
                     }
                     PlayerPanel(player, parts, volume, resolving, vm::togglePlay, vm::seek,
                         vm::repeat, vm::stop, vm::previousPart, vm::nextPart, vm::openCurrentParts,
-                        vm::musicVolume, vm::toggleMusicMute)
+                        vm::musicVolume, vm::toggleMusicMute, queue,
+                        parts.detail?.video?.let { it.bvid in favoriteIds } == true,
+                        { parts.detail?.video?.let(vm::toggleFavorite) })
                 }
             }
         ) { padding ->
@@ -113,6 +125,29 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
                     }, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                     keyboardActions = KeyboardActions(onSearch = { focus.clearFocus(); vm.search() }))
                 if (!player.connected) Text("正在连接播放器…", Modifier.padding(horizontal = 24.dp), style = MaterialTheme.typography.bodySmall)
+                if (screen.showFavorites) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text("我的收藏 · ${favorites.size}", Modifier.weight(1f),
+                            style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
+                        FilledTonalButton(onClick = { focus.clearFocus(); vm.playFavorites(0) },
+                            enabled = favorites.isNotEmpty() && player.connected) {
+                            Icon(Icons.AutoMirrored.Outlined.PlaylistPlay, null, Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp)); Text("顺序播放")
+                        }
+                    }
+                    if (favorites.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Text("还没有收藏，点击视频右侧的 ♡ 添加", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    } else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        itemsIndexed(favorites, key = { _, v -> v.bvid }) { i, video ->
+                            VideoRow(video, queue.active && queue.bvids[queue.index] == video.bvid,
+                                false, player.connected, favorite = true, onFavorite = { vm.toggleFavorite(video) }) {
+                                focus.clearFocus(); vm.playFavorites(i)
+                            }
+                        }
+                    }
+                } else {
                 if (screen.videos.isEmpty() && !screen.loading && history.isNotEmpty()) {
                     if (screen.searchError != null) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 24.dp),
@@ -132,7 +167,8 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
                         items(history, key = { it.key }) { entry ->
                             val video = entry.video.copy(duration = "P${entry.part.number} · ${entry.part.title}")
                             VideoRow(video, parts.mediaId == entry.key,
-                                screen.detailLoading == entry.video.bvid, player.connected) {
+                                screen.detailLoading == entry.video.bvid, player.connected,
+                                favorite = entry.video.bvid in favoriteIds, onFavorite = { vm.toggleFavorite(entry.video) }) {
                                 focus.clearFocus(); vm.playHistory(entry)
                             }
                         }
@@ -163,7 +199,8 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
                     LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 20.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(screen.videos, key = { it.bvid }) { video ->
                             VideoRow(video, parts.detail?.video?.bvid == video.bvid, screen.detailLoading == video.bvid,
-                                player.connected) { vm.choose(video) }
+                                player.connected, favorite = video.bvid in favoriteIds,
+                                onFavorite = { vm.toggleFavorite(video) }) { vm.choose(video) }
                         }
                         item {
                             Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -175,6 +212,7 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
                         }
                     }
                 }
+            }
             }
         }
         screen.detail?.let { detail ->
@@ -217,7 +255,8 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
 }
 
 @Composable
-private fun VideoRow(video: Video, selected: Boolean, loading: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun VideoRow(video: Video, selected: Boolean, loading: Boolean, enabled: Boolean,
+    favorite: Boolean = false, onFavorite: (() -> Unit)? = null, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     Surface(shape = RoundedCornerShape(16.dp), color = if (selected) colors.secondaryContainer else colors.surface,
         modifier = Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick)) {
@@ -231,7 +270,11 @@ private fun VideoRow(video: Video, selected: Boolean, loading: Boolean, enabled:
                 Text("${video.author} · ${video.duration}", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Spacer(Modifier.width(8.dp))
+            if (onFavorite != null) IconButton(onClick = onFavorite, modifier = Modifier.size(36.dp)) {
+                Icon(if (favorite) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
+                    if (favorite) "取消收藏" else "收藏", tint = colors.primary)
+            }
+            Spacer(Modifier.width(4.dp))
             if (loading) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
             else Icon(if (selected) Icons.Outlined.GraphicEq else Icons.Outlined.PlayCircleOutline,
                 if (selected) "当前播放" else "播放", tint = colors.primary, modifier = Modifier.size(25.dp))
@@ -243,7 +286,8 @@ private fun VideoRow(video: Video, selected: Boolean, loading: Boolean, enabled:
 private fun PlayerPanel(state: PlayerState, parts: PartPlaybackState, volume: MusicVolume, resolving: Boolean,
     toggle: () -> Unit, seek: (Long) -> Unit, repeat: () -> Unit, stop: () -> Unit,
     previous: () -> Unit, next: () -> Unit, openParts: () -> Unit,
-    setVolume: (Float) -> Unit, toggleMute: () -> Unit) {
+    setVolume: (Float) -> Unit, toggleMute: () -> Unit, queue: QueueState,
+    favorite: Boolean, toggleFavorite: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val hasItem = parts.part != null
     val currentVideo = parts.detail?.video
@@ -269,6 +313,12 @@ private fun PlayerPanel(state: PlayerState, parts: PartPlaybackState, volume: Mu
                         Text(if (resolving) "正在获取音频…" else if (state.buffering) "正在缓冲…" else currentVideo?.author ?: state.author,
                             style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
+                    if (hasItem) IconButton(onClick = toggleFavorite, modifier = Modifier.size(36.dp)) {
+                        Icon(if (favorite) Icons.Outlined.Favorite else Icons.Outlined.FavoriteBorder,
+                            if (favorite) "取消收藏" else "收藏", tint = colors.primary)
+                    }
+                    if (queue.active) Text("${queue.index + 1}/${queue.bvids.size} ",
+                        style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
                     Text("P${parts.part?.number ?: 1} / ${parts.detail?.parts?.size ?: 1}",
                         modifier = Modifier.padding(start = 8.dp).clickable(enabled = hasItem && state.connected, onClick = openParts),
                         style = MaterialTheme.typography.labelMedium, color = colors.primary)
@@ -288,14 +338,14 @@ private fun PlayerPanel(state: PlayerState, parts: PartPlaybackState, volume: Mu
                     IconButton(onClick = repeat, enabled = hasItem && state.connected) {
                         Icon(Icons.Outlined.RepeatOne, "单曲循环", tint = if (state.repeat) colors.primary else colors.onSurfaceVariant.copy(alpha = .5f))
                     }
-                    IconButton(onClick = previous, enabled = parts.hasPrevious && state.connected) {
+                    IconButton(onClick = previous, enabled = (parts.hasPrevious || queue.hasPrevious) && state.connected) {
                         Icon(Icons.Outlined.SkipPrevious, "上一 P")
                     }
                     FilledIconButton(onClick = toggle, enabled = hasItem && !resolving, modifier = Modifier.size(52.dp)) {
                         Icon(if (state.playing || state.buffering) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
                             if (state.playing || state.buffering) "暂停" else "播放", modifier = Modifier.size(30.dp))
                     }
-                    IconButton(onClick = next, enabled = parts.hasNext && state.connected) {
+                    IconButton(onClick = next, enabled = (parts.hasNext || queue.hasNext) && state.connected) {
                         Icon(Icons.Outlined.SkipNext, "下一 P")
                     }
                     IconButton(onClick = stop, enabled = hasItem && state.connected) {

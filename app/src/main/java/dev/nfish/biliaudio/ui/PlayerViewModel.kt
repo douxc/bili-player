@@ -35,7 +35,8 @@ data class ScreenState(
     val loading: Boolean = false, val page: Int = 0, val hasMore: Boolean = false,
     val searchError: String? = null, val detailLoading: String? = null, val detail: VideoDetail? = null,
     val loggedIn: Boolean = false, val loginOpen: Boolean = false, val qr: QrSession? = null,
-    val loginMessage: String = "正在生成二维码…", val loginExpired: Boolean = false
+    val loginMessage: String = "正在生成二维码…", val loginExpired: Boolean = false,
+    val showFavorites: Boolean = false
 )
 data class PlayerState(
     val connected: Boolean = false, val mediaId: String = "", val title: String = "", val author: String = "",
@@ -47,6 +48,9 @@ data class PlayerState(
 class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val repository = (app as BiliAudioApp).repository
     val history = (app as BiliAudioApp).history.entries
+    private val favoriteStore = (app as BiliAudioApp).favorites
+    val favorites = favoriteStore.entries
+    val queue = PlaybackStatus.queue.asStateFlow()
     private val _screen = MutableStateFlow(ScreenState(loggedIn = repository.isLoggedIn))
     val screen = _screen.asStateFlow()
     private val _player = MutableStateFlow(PlayerState())
@@ -138,6 +142,22 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             finally { if (epoch == detailEpoch) _screen.update { it.copy(detailLoading = null) } }
         }
     }
+    fun toggleFavorite(video: Video) = favoriteStore.toggle(video)
+    fun showFavorites(value: Boolean) { _screen.update { it.copy(showFavorites = value) } }
+    /** Plays favorites in saved order starting at [index]; the service continues through the rest. */
+    fun playFavorites(index: Int = 0) {
+        val list = favorites.value
+        val c = controller?.takeIf { it.isConnected } ?: return
+        if (index !in list.indices) return
+        cancelDetailRequest()
+        PlaybackStatus.error.value = null
+        c.sendCustomCommand(PartCommands.playQueue, Bundle().apply {
+            putStringArrayList(PartCommands.QUEUE, ArrayList(list.map { it.bvid }))
+            putInt(PartCommands.QUEUE_INDEX, index)
+        })
+    }
+    fun nextTrack() { cancelDetailRequest(); controller?.sendCustomCommand(PartCommands.queueNext, Bundle.EMPTY) }
+    fun previousTrack() { cancelDetailRequest(); controller?.sendCustomCommand(PartCommands.queuePrevious, Bundle.EMPTY) }
     fun dismissParts() { _screen.update { it.copy(detail = null) } }
     fun playHistory(entry: HistoryEntry) {
         cancelDetailRequest()
@@ -178,10 +198,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         controller?.sendCustomCommand(PartCommands.retry, Bundle.EMPTY)
     }
     fun previousPart() {
-        cancelDetailRequest(); controller?.sendCustomCommand(PartCommands.previous, Bundle.EMPTY)
+        cancelDetailRequest()
+        controller?.sendCustomCommand(if (!parts.value.hasPrevious && queue.value.hasPrevious) PartCommands.queuePrevious else PartCommands.previous, Bundle.EMPTY)
     }
     fun nextPart() {
-        cancelDetailRequest(); controller?.sendCustomCommand(PartCommands.next, Bundle.EMPTY)
+        cancelDetailRequest()
+        controller?.sendCustomCommand(if (!parts.value.hasNext && queue.value.hasNext) PartCommands.queueNext else PartCommands.next, Bundle.EMPTY)
     }
     fun openCurrentParts() {
         cancelDetailRequest()
