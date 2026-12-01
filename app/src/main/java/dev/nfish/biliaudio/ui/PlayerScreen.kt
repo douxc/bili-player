@@ -55,6 +55,9 @@ import dev.nfish.biliaudio.playback.QueueState
 import dev.nfish.biliaudio.data.formatTime
 import dev.nfish.biliaudio.playback.MusicVolume
 import dev.nfish.biliaudio.playback.PartPlaybackState
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -62,10 +65,11 @@ import java.util.Locale
 @Composable
 fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
     val screen by vm.screen.collectAsStateWithLifecycle()
-    val player by vm.player.collectAsStateWithLifecycle()
+    val connected by remember(vm) {
+        vm.player.map { it.connected }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = false)
     val error by vm.playbackError.collectAsStateWithLifecycle()
     val resolving by vm.resolving.collectAsStateWithLifecycle()
-    val volume by vm.volume.collectAsStateWithLifecycle()
     val parts by vm.parts.collectAsStateWithLifecycle()
     val history by vm.history.collectAsStateWithLifecycle()
     val favoriteLists by vm.favoriteLists.collectAsStateWithLifecycle()
@@ -76,7 +80,6 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
     }
     val canRetry by vm.canRetry.collectAsStateWithLifecycle()
     val focus = LocalFocusManager.current
-    val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     var confirmLogout by remember { mutableStateOf(false) }
     var playerExpanded by remember { mutableStateOf(false) }
     var favoritePickerVideo by remember { mutableStateOf<Video?>(null) }
@@ -119,38 +122,29 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
                 )
             },
             bottomBar = {
-                if (!imeVisible) {
-                    Column(Modifier.navigationBarsPadding()) {
-                        if (error != null) {
-                            Surface(color = colors.errorContainer, modifier = Modifier.fillMaxWidth()) {
-                                Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text(error.orEmpty(), style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), color = colors.onErrorContainer)
-                                    if (canRetry) TextButton(onClick = vm::retryPlayback, enabled = !resolving) { Text("重试") }
-                                }
-                            }
-                        }
-                        MiniPlayerBar(
-                            state = player,
-                            parts = parts,
-                            resolving = resolving,
-                            queue = queue,
-                            toggle = vm::togglePlay,
-                            next = vm::nextPart,
-                            onExpand = { playerExpanded = true }
-                        )
-                    }
-                }
+                BottomPlayerBar(
+                    error = error,
+                    canRetry = canRetry,
+                    resolving = resolving,
+                    onRetry = vm::retryPlayback,
+                    playerFlow = vm.player,
+                    parts = parts,
+                    queue = queue,
+                    toggle = vm::togglePlay,
+                    next = vm::nextPart,
+                    onExpand = { playerExpanded = true }
+                )
             }
         ) { padding ->
             Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
-                if (!player.connected) Text("正在连接播放器…", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
+                if (!connected) Text("正在连接播放器…", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
                 if (screen.showFavorites) {
                     FavoritesSection(
                         favoriteLists = favoriteLists,
                         activeList = activeList,
                         allFavoriteIds = allFavoriteIds,
                         queue = queue,
-                        connected = player.connected,
+                        connected = connected,
                         onSelectList = vm::selectFavoriteList,
                         onCreateList = { createListForVideo = null; showCreateListDialog = true },
                         onRenameList = { renameTarget = activeList },
@@ -179,7 +173,7 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
                         items(history, key = { it.key }) { entry ->
                             val video = entry.video.copy(duration = "P${entry.part.number} · ${entry.part.title}")
                             VideoRow(video, parts.mediaId == entry.key,
-                                screen.detailLoading == entry.video.bvid, player.connected,
+                                screen.detailLoading == entry.video.bvid, connected,
                                 favorite = entry.video.bvid in allFavoriteIds, onFavorite = { onFavoriteClick(entry.video) }) {
                                 focus.clearFocus(); vm.playHistory(entry)
                             }
@@ -211,7 +205,7 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
                     LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(screen.videos, key = { it.bvid }) { video ->
                             VideoRow(video, parts.detail?.video?.bvid == video.bvid, screen.detailLoading == video.bvid,
-                                player.connected, favorite = video.bvid in allFavoriteIds,
+                                connected, favorite = video.bvid in allFavoriteIds,
                                 onFavorite = { onFavoriteClick(video) }) { vm.choose(video) }
                         }
                         item {
@@ -229,9 +223,9 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
         }
         if (playerExpanded && hasActiveItem) {
             ExpandedPlayerSheet(
-                state = player,
+                playerFlow = vm.player,
                 parts = parts,
-                volume = volume,
+                volumeFlow = vm.volume,
                 resolving = resolving,
                 queue = queue,
                 favorite = parts.detail?.video?.let { it.bvid in allFavoriteIds } == true,
@@ -261,7 +255,7 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
                             leadingContent = { if (selected) Icon(Icons.Outlined.GraphicEq, "当前 P", tint = colors.primary) },
                             trailingContent = { Text(formatTime(part.durationSeconds * 1000), style = MaterialTheme.typography.labelSmall) },
                             colors = ListItemDefaults.colors(containerColor = if (selected) colors.secondaryContainer else colors.surface),
-                            modifier = Modifier.clickable(enabled = player.connected) { vm.play(detail, part) })
+                            modifier = Modifier.clickable(enabled = connected) { vm.play(detail, part) })
                     }
                 }
             }
@@ -701,8 +695,49 @@ private fun playbackDisplay(state: PlayerState, parts: PartPlaybackState, resolv
 }
 
 @Composable
+private fun BottomPlayerBar(
+    error: String?,
+    canRetry: Boolean,
+    resolving: Boolean,
+    onRetry: () -> Unit,
+    playerFlow: StateFlow<PlayerState>,
+    parts: PartPlaybackState,
+    queue: QueueState,
+    toggle: () -> Unit,
+    next: () -> Unit,
+    onExpand: () -> Unit
+) {
+    val ime = WindowInsets.ime
+    val density = LocalDensity.current
+    val imeVisible by remember(ime, density) {
+        derivedStateOf { ime.getBottom(density) > 0 }
+    }
+    if (imeVisible) return
+    val colors = MaterialTheme.colorScheme
+    Column(Modifier.navigationBarsPadding()) {
+        if (error != null) {
+            Surface(color = colors.errorContainer, modifier = Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), color = colors.onErrorContainer)
+                    if (canRetry) TextButton(onClick = onRetry, enabled = !resolving) { Text("重试") }
+                }
+            }
+        }
+        MiniPlayerBar(
+            playerFlow = playerFlow,
+            parts = parts,
+            resolving = resolving,
+            queue = queue,
+            toggle = toggle,
+            next = next,
+            onExpand = onExpand
+        )
+    }
+}
+
+@Composable
 private fun MiniPlayerBar(
-    state: PlayerState,
+    playerFlow: StateFlow<PlayerState>,
     parts: PartPlaybackState,
     resolving: Boolean,
     queue: QueueState,
@@ -710,6 +745,7 @@ private fun MiniPlayerBar(
     next: () -> Unit,
     onExpand: () -> Unit
 ) {
+    val state by playerFlow.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
     val display = playbackDisplay(state, parts, resolving)
     Surface(color = colors.surface, tonalElevation = 2.dp, shadowElevation = 8.dp) {
@@ -786,9 +822,9 @@ private fun MiniPlayerBar(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ExpandedPlayerSheet(
-    state: PlayerState,
+    playerFlow: StateFlow<PlayerState>,
     parts: PartPlaybackState,
-    volume: MusicVolume,
+    volumeFlow: StateFlow<MusicVolume>,
     resolving: Boolean,
     queue: QueueState,
     favorite: Boolean,
@@ -804,6 +840,7 @@ private fun ExpandedPlayerSheet(
     toggleFavorite: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val state by playerFlow.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
     val display = playbackDisplay(state, parts, resolving)
     var dragged by remember(parts.mediaId) { mutableStateOf<Float?>(null) }
@@ -869,7 +906,7 @@ private fun ExpandedPlayerSheet(
                 Text(formatTime(dragged?.toLong() ?: display.position), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
                 Text(formatTime(display.duration), style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
             }
-            MusicVolumeRow(volume, state.connected, setVolume, toggleMute)
+            MusicVolumeRow(volumeFlow, state.connected, setVolume, toggleMute)
             Row(
                 Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
@@ -900,8 +937,9 @@ private fun ExpandedPlayerSheet(
 }
 
 @Composable
-private fun MusicVolumeRow(volume: MusicVolume, enabled: Boolean,
+private fun MusicVolumeRow(volumeFlow: StateFlow<MusicVolume>, enabled: Boolean,
     setVolume: (Float) -> Unit, toggleMute: () -> Unit) {
+    val volume by volumeFlow.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
     var dragging by remember { mutableStateOf(false) }
     var requested by remember { mutableFloatStateOf(volume.decibels) }
