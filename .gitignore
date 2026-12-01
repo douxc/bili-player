@@ -10,3 +10,4 @@ release-symbols/
 dist/
 __pycache__/
 *.pyc
+.agent-workflow/state/
