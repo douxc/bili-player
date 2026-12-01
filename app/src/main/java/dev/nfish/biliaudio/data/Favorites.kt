@@ -17,9 +17,6 @@ class Favorites(read: () -> String, private val write: (String) -> Unit) {
     private val _lists = MutableStateFlow(FavoritesCodec.decode(runCatching(read).getOrDefault("")))
     val lists: StateFlow<List<FavoriteList>> = _lists.asStateFlow()
 
-    private val _entries = MutableStateFlow(defaultVideos(_lists.value))
-    val entries: StateFlow<List<Video>> = _entries.asStateFlow()
-
     @Synchronized
     fun createList(name: String): FavoriteList? {
         val trimmed = name.trim()
@@ -84,11 +81,7 @@ class Favorites(read: () -> String, private val write: (String) -> Unit) {
     private fun persist(next: List<FavoriteList>) {
         write(FavoritesCodec.encode(next))
         _lists.value = next
-        _entries.value = defaultVideos(next)
     }
-
-    private fun defaultVideos(lists: List<FavoriteList>): List<Video> =
-        lists.firstOrNull { it.id == DEFAULT_LIST_ID }?.videos.orEmpty()
 
     companion object {
         const val DEFAULT_LIST_ID = "default"

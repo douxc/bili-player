@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -47,6 +48,8 @@ import androidx.media3.common.util.UnstableApi
 import coil.compose.AsyncImage
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.MultiFormatWriter
+import dev.nfish.biliaudio.data.FavoriteList
+import dev.nfish.biliaudio.data.Favorites
 import dev.nfish.biliaudio.data.Video
 import dev.nfish.biliaudio.playback.QueueState
 import dev.nfish.biliaudio.data.formatTime
@@ -65,14 +68,29 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
     val volume by vm.volume.collectAsStateWithLifecycle()
     val parts by vm.parts.collectAsStateWithLifecycle()
     val history by vm.history.collectAsStateWithLifecycle()
-    val favorites by vm.favorites.collectAsStateWithLifecycle()
+    val favoriteLists by vm.favoriteLists.collectAsStateWithLifecycle()
     val queue by vm.queue.collectAsStateWithLifecycle()
-    val favoriteIds = favorites.map { it.bvid }.toSet()
+    val allFavoriteIds = remember(favoriteLists) { favoriteLists.flatMap { it.videos }.map { it.bvid }.toSet() }
+    val activeList = remember(favoriteLists, screen.activeFavoriteListId) {
+        favoriteLists.firstOrNull { it.id == screen.activeFavoriteListId } ?: favoriteLists.first()
+    }
     val canRetry by vm.canRetry.collectAsStateWithLifecycle()
     val focus = LocalFocusManager.current
     val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     var confirmLogout by remember { mutableStateOf(false) }
     var playerExpanded by remember { mutableStateOf(false) }
+    var favoritePickerVideo by remember { mutableStateOf<Video?>(null) }
+    var showCreateListDialog by remember { mutableStateOf(false) }
+    var createListForVideo by remember { mutableStateOf<Video?>(null) }
+    var renameTarget by remember { mutableStateOf<FavoriteList?>(null) }
+    var deleteTarget by remember { mutableStateOf<FavoriteList?>(null) }
+    val onFavoriteClick: (Video) -> Unit = { video ->
+        if (favoriteLists.size <= 1) {
+            favoriteLists.firstOrNull()?.let { vm.toggleFavorite(video, it.id) }
+        } else {
+            favoritePickerVideo = video
+        }
+    }
     val hasActiveItem = parts.part != null || resolving
     LaunchedEffect(hasActiveItem) {
         if (!hasActiveItem) playerExpanded = false
@@ -127,27 +145,20 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
             Column(Modifier.fillMaxSize().padding(padding).consumeWindowInsets(padding).imePadding()) {
                 if (!player.connected) Text("正在连接播放器…", Modifier.padding(horizontal = 16.dp, vertical = 4.dp), style = MaterialTheme.typography.bodySmall)
                 if (screen.showFavorites) {
-                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically) {
-                        Text("我的收藏 · ${favorites.size}", Modifier.weight(1f),
-                            style = MaterialTheme.typography.labelLarge, color = colors.onSurfaceVariant)
-                        FilledTonalButton(onClick = { focus.clearFocus(); vm.playFavorites(0) },
-                            enabled = favorites.isNotEmpty() && player.connected) {
-                            Icon(Icons.AutoMirrored.Outlined.PlaylistPlay, null, Modifier.size(18.dp))
-                            Spacer(Modifier.width(6.dp)); Text("顺序播放")
-                        }
-                    }
-                    if (favorites.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        Text("还没有收藏，点击视频右侧的 ♡ 添加", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                    } else LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        itemsIndexed(favorites, key = { _, v -> v.bvid }) { i, video ->
-                            VideoRow(video, queue.active && queue.bvids[queue.index] == video.bvid,
-                                false, player.connected, favorite = true, onFavorite = { vm.toggleFavorite(video) }) {
-                                focus.clearFocus(); vm.playFavorites(i)
-                            }
-                        }
-                    }
+                    FavoritesSection(
+                        favoriteLists = favoriteLists,
+                        activeList = activeList,
+                        allFavoriteIds = allFavoriteIds,
+                        queue = queue,
+                        connected = player.connected,
+                        onSelectList = vm::selectFavoriteList,
+                        onCreateList = { createListForVideo = null; showCreateListDialog = true },
+                        onRenameList = { renameTarget = activeList },
+                        onDeleteList = { deleteTarget = activeList },
+                        onPlayList = { index -> focus.clearFocus(); vm.playFavoriteList(activeList.id, index) },
+                        onFavoriteClick = onFavoriteClick,
+                        modifier = Modifier.weight(1f)
+                    )
                 } else {
                 if (screen.videos.isEmpty() && !screen.loading && history.isNotEmpty()) {
                     if (screen.searchError != null) {
@@ -169,7 +180,7 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
                             val video = entry.video.copy(duration = "P${entry.part.number} · ${entry.part.title}")
                             VideoRow(video, parts.mediaId == entry.key,
                                 screen.detailLoading == entry.video.bvid, player.connected,
-                                favorite = entry.video.bvid in favoriteIds, onFavorite = { vm.toggleFavorite(entry.video) }) {
+                                favorite = entry.video.bvid in allFavoriteIds, onFavorite = { onFavoriteClick(entry.video) }) {
                                 focus.clearFocus(); vm.playHistory(entry)
                             }
                         }
@@ -200,8 +211,8 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
                     LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         items(screen.videos, key = { it.bvid }) { video ->
                             VideoRow(video, parts.detail?.video?.bvid == video.bvid, screen.detailLoading == video.bvid,
-                                player.connected, favorite = video.bvid in favoriteIds,
-                                onFavorite = { vm.toggleFavorite(video) }) { vm.choose(video) }
+                                player.connected, favorite = video.bvid in allFavoriteIds,
+                                onFavorite = { onFavoriteClick(video) }) { vm.choose(video) }
                         }
                         item {
                             Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -223,7 +234,7 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
                 volume = volume,
                 resolving = resolving,
                 queue = queue,
-                favorite = parts.detail?.video?.let { it.bvid in favoriteIds } == true,
+                favorite = parts.detail?.video?.let { it.bvid in allFavoriteIds } == true,
                 toggle = vm::togglePlay,
                 seek = vm::seek,
                 repeat = vm::repeat,
@@ -233,7 +244,7 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
                 openParts = { playerExpanded = false; vm.openCurrentParts() },
                 setVolume = vm::musicVolume,
                 toggleMute = vm::toggleMusicMute,
-                toggleFavorite = { parts.detail?.video?.let(vm::toggleFavorite) },
+                toggleFavorite = { parts.detail?.video?.let(onFavoriteClick) },
                 onDismiss = { playerExpanded = false }
             )
         }
@@ -273,7 +284,259 @@ fun PlayerScreen(vm: PlayerViewModel = viewModel()) {
             text = { Text("清除本机的 B站登录凭据。") },
             confirmButton = { TextButton(onClick = { vm.logout(); confirmLogout = false }) { Text("退出登录") } },
             dismissButton = { TextButton(onClick = { confirmLogout = false }) { Text("取消") } })
+        favoritePickerVideo?.let { pickerVideo ->
+            FavoritePickerSheet(
+                video = pickerVideo,
+                favoriteLists = favoriteLists,
+                onToggleList = { list -> vm.toggleFavorite(pickerVideo, list.id) },
+                onCreateList = {
+                    createListForVideo = pickerVideo
+                    showCreateListDialog = true
+                },
+                onDismiss = { favoritePickerVideo = null }
+            )
+        }
+        if (showCreateListDialog) {
+            FavoriteListNameDialog(
+                title = "新建收藏列表",
+                confirmLabel = "创建",
+                initialName = "",
+                onConfirm = { name ->
+                    val created = vm.createFavoriteList(name)
+                    if (created != null) {
+                        val targetVideo = createListForVideo
+                        if (targetVideo != null) {
+                            vm.toggleFavorite(targetVideo, created.id)
+                        } else {
+                            vm.selectFavoriteList(created.id)
+                        }
+                    }
+                    createListForVideo = null
+                    showCreateListDialog = false
+                },
+                onDismiss = {
+                    createListForVideo = null
+                    showCreateListDialog = false
+                }
+            )
+        }
+        renameTarget?.let { target ->
+            FavoriteListNameDialog(
+                title = "重命名收藏列表",
+                confirmLabel = "保存",
+                initialName = target.name,
+                onConfirm = { name ->
+                    vm.renameFavoriteList(target.id, name)
+                    renameTarget = null
+                },
+                onDismiss = { renameTarget = null }
+            )
+        }
+        deleteTarget?.let { target ->
+            AlertDialog(
+                onDismissRequest = { deleteTarget = null },
+                title = { Text("删除收藏列表") },
+                text = { Text("确定删除「${target.name}」吗？其中的收藏记录将被移除。") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        vm.deleteFavoriteList(target.id)
+                        deleteTarget = null
+                    }) { Text("删除") }
+                },
+                dismissButton = {
+                    TextButton(onClick = { deleteTarget = null }) { Text("取消") }
+                }
+            )
+        }
     }
+}
+
+@Composable
+private fun FavoritesSection(
+    favoriteLists: List<FavoriteList>,
+    activeList: FavoriteList,
+    allFavoriteIds: Set<String>,
+    queue: QueueState,
+    connected: Boolean,
+    onSelectList: (String) -> Unit,
+    onCreateList: () -> Unit,
+    onRenameList: () -> Unit,
+    onDeleteList: () -> Unit,
+    onPlayList: (Int) -> Unit,
+    onFavoriteClick: (Video) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(modifier.fillMaxWidth()) {
+        LazyRow(
+            modifier = Modifier.fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            items(favoriteLists, key = { it.id }) { list ->
+                FilterChip(
+                    selected = list.id == activeList.id,
+                    onClick = { onSelectList(list.id) },
+                    label = { Text("${list.name} (${list.videos.size})") }
+                )
+            }
+            item(key = "create-favorite-list") {
+                AssistChip(
+                    onClick = onCreateList,
+                    label = { Text("+ 新建") }
+                )
+            }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                "${activeList.name} · ${activeList.videos.size}",
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.labelLarge,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            IconButton(onClick = onRenameList) {
+                Icon(Icons.Outlined.Edit, "重命名列表", tint = colors.onSurfaceVariant)
+            }
+            if (activeList.id != Favorites.DEFAULT_LIST_ID) {
+                IconButton(onClick = onDeleteList) {
+                    Icon(Icons.Outlined.DeleteOutline, "删除列表", tint = colors.onSurfaceVariant)
+                }
+            }
+            Spacer(Modifier.width(4.dp))
+            FilledTonalButton(
+                onClick = { onPlayList(0) },
+                enabled = activeList.videos.isNotEmpty() && connected
+            ) {
+                Icon(Icons.AutoMirrored.Outlined.PlaylistPlay, null, Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("顺序播放")
+            }
+        }
+        if (activeList.videos.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text("还没有收藏，点击视频右侧的 ♡ 添加", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+            }
+        } else {
+            LazyColumn(
+                Modifier.weight(1f),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                itemsIndexed(activeList.videos, key = { _, v -> v.bvid }) { i, video ->
+                    VideoRow(
+                        video = video,
+                        selected = queue.active && queue.bvids.getOrNull(queue.index) == video.bvid,
+                        loading = false,
+                        enabled = connected,
+                        favorite = video.bvid in allFavoriteIds,
+                        onFavorite = { onFavoriteClick(video) }
+                    ) { onPlayList(i) }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FavoritePickerSheet(
+    video: Video,
+    favoriteLists: List<FavoriteList>,
+    onToggleList: (FavoriteList) -> Unit,
+    onCreateList: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
+            Text(
+                "添加到收藏列表",
+                Modifier.padding(horizontal = 24.dp),
+                style = MaterialTheme.typography.titleLarge
+            )
+            Text(
+                video.title,
+                Modifier.padding(horizontal = 24.dp, vertical = 6.dp),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant
+            )
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 320.dp)) {
+                items(favoriteLists, key = { it.id }) { list ->
+                    val checked = list.videos.any { it.bvid == video.bvid }
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleList(list) }
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(checked = checked, onCheckedChange = { onToggleList(list) })
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            list.name,
+                            Modifier.weight(1f),
+                            style = MaterialTheme.typography.bodyMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            "${list.videos.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colors.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
+            TextButton(
+                onClick = onCreateList,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            ) {
+                Text("+ 新建收藏列表")
+            }
+        }
+    }
+}
+
+@Composable
+private fun FavoriteListNameDialog(
+    title: String,
+    confirmLabel: String,
+    initialName: String,
+    onConfirm: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var name by remember(initialName) { mutableStateOf(initialName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it },
+                singleLine = true,
+                label = { Text("列表名称") },
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(name) },
+                enabled = name.isNotBlank()
+            ) { Text(confirmLabel) }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("取消") }
+        }
+    )
 }
 
 @Composable

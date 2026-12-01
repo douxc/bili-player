@@ -34,7 +34,6 @@ class FavoritesTest {
                 listOf(FavoriteList(Favorites.DEFAULT_LIST_ID, Favorites.DEFAULT_LIST_NAME, emptyList())),
                 store.lists.value
             )
-            assertTrue(store.entries.value.isEmpty())
         }
 
         val throwingStore = Favorites({ error("read failed") }, {})
@@ -42,7 +41,6 @@ class FavoritesTest {
             listOf(FavoriteList(Favorites.DEFAULT_LIST_ID, Favorites.DEFAULT_LIST_NAME, emptyList())),
             throwingStore.lists.value
         )
-        assertTrue(throwingStore.entries.value.isEmpty())
     }
 
     @Test
@@ -62,7 +60,6 @@ class FavoritesTest {
         assertEquals(Favorites.DEFAULT_LIST_ID, defaultList.id)
         assertEquals(Favorites.DEFAULT_LIST_NAME, defaultList.name)
         assertEquals(listOf(v1, v2), defaultList.videos)
-        assertEquals(listOf(v1, v2), store.entries.value)
     }
 
     @Test
@@ -103,7 +100,6 @@ class FavoritesTest {
         assertEquals(2, store.lists.value.size)
         assertEquals(FavoriteList(Favorites.DEFAULT_LIST_ID, Favorites.DEFAULT_LIST_NAME, emptyList()), store.lists.value[0])
         assertEquals(FavoriteList("custom-1", "工作BGM", listOf(v1, v2)), store.lists.value[1])
-        assertTrue(store.entries.value.isEmpty())
     }
 
     @Test
@@ -172,7 +168,7 @@ class FavoritesTest {
     }
 
     @Test
-    fun toggleAddsRemovesInOrderAndSyncsEntriesToDefaultList() {
+    fun toggleAddsAndRemovesInOrderPerList() {
         var saved = ""
         var writeCount = 0
         val store = Favorites({ saved }, { saved = it; writeCount++ })
@@ -187,11 +183,11 @@ class FavoritesTest {
         store.toggle(v1, "unknown-list")
 
         assertEquals(3, writeCount)
-        assertEquals(listOf(v1, v2), store.entries.value)
+        assertEquals(listOf(v1, v2), store.lists.value.first { it.id == Favorites.DEFAULT_LIST_ID }.videos)
         assertEquals(listOf(v1), store.lists.value.first { it.id == custom.id }.videos)
 
         store.toggle(v1)
-        assertEquals(listOf(v2), store.entries.value)
+        assertEquals(listOf(v2), store.lists.value.first { it.id == Favorites.DEFAULT_LIST_ID }.videos)
         assertEquals(listOf(v1), store.lists.value.first { it.id == custom.id }.videos)
 
         val restored = Favorites({ saved }, {})
@@ -218,7 +214,7 @@ class FavoritesTest {
         store.setMemberships(v1, setOf(listA.id, listB.id))
 
         assertEquals(1, writeCount)
-        assertEquals(listOf(v2), store.entries.value)
+        assertEquals(listOf(v2), store.lists.value.first { it.id == Favorites.DEFAULT_LIST_ID }.videos)
         assertEquals(listOf(v3, v1), store.lists.value.first { it.id == listA.id }.videos)
         assertEquals(listOf(v1), store.lists.value.first { it.id == listB.id }.videos)
 
@@ -245,7 +241,7 @@ class FavoritesTest {
 
         store.removeFromList(Favorites.DEFAULT_LIST_ID, v1.bvid)
         assertEquals(1, writeCount)
-        assertEquals(listOf(v2), store.entries.value)
+        assertEquals(listOf(v2), store.lists.value.first { it.id == Favorites.DEFAULT_LIST_ID }.videos)
         assertEquals(listOf(v1), store.lists.value.first { it.id == custom.id }.videos)
 
         val restored = Favorites({ saved }, {})

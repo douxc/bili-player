@@ -11,6 +11,8 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import dev.nfish.biliaudio.BiliAudioApp
+import dev.nfish.biliaudio.data.FavoriteList
+import dev.nfish.biliaudio.data.Favorites
 import dev.nfish.biliaudio.data.QrSession
 import dev.nfish.biliaudio.data.Video
 import dev.nfish.biliaudio.data.VideoDetail
@@ -36,7 +38,8 @@ data class ScreenState(
     val searchError: String? = null, val detailLoading: String? = null, val detail: VideoDetail? = null,
     val loggedIn: Boolean = false, val loginOpen: Boolean = false, val qr: QrSession? = null,
     val loginMessage: String = "正在生成二维码…", val loginExpired: Boolean = false,
-    val showFavorites: Boolean = false, val searchOpen: Boolean = false
+    val showFavorites: Boolean = false, val searchOpen: Boolean = false,
+    val activeFavoriteListId: String = Favorites.DEFAULT_LIST_ID
 )
 data class PlayerState(
     val connected: Boolean = false, val mediaId: String = "", val title: String = "", val author: String = "",
@@ -49,7 +52,7 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val repository = (app as BiliAudioApp).repository
     val history = (app as BiliAudioApp).history.entries
     private val favoriteStore = (app as BiliAudioApp).favorites
-    val favorites = favoriteStore.entries
+    val favoriteLists = favoriteStore.lists
     val queue = PlaybackStatus.queue.asStateFlow()
     private val _screen = MutableStateFlow(ScreenState(loggedIn = repository.isLoggedIn))
     val screen = _screen.asStateFlow()
@@ -154,13 +157,25 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             finally { if (epoch == detailEpoch) _screen.update { it.copy(detailLoading = null) } }
         }
     }
-    fun toggleFavorite(video: Video) = favoriteStore.toggle(video)
+    fun selectFavoriteList(listId: String) {
+        _screen.update { it.copy(activeFavoriteListId = listId) }
+    }
+    fun createFavoriteList(name: String): FavoriteList? = favoriteStore.createList(name)
+    fun renameFavoriteList(listId: String, newName: String) {
+        favoriteStore.renameList(listId, newName)
+    }
+    fun deleteFavoriteList(listId: String) {
+        if (favoriteStore.deleteList(listId) && _screen.value.activeFavoriteListId == listId) {
+            _screen.update { it.copy(activeFavoriteListId = Favorites.DEFAULT_LIST_ID) }
+        }
+    }
+    fun toggleFavorite(video: Video, listId: String = Favorites.DEFAULT_LIST_ID) = favoriteStore.toggle(video, listId)
+    fun setFavoriteMemberships(video: Video, listIds: Set<String>) = favoriteStore.setMemberships(video, listIds)
     fun showFavorites(value: Boolean) {
         _screen.update { it.copy(showFavorites = value, searchOpen = if (value) false else it.searchOpen) }
     }
-    /** Plays favorites in saved order starting at [index]; the service continues through the rest. */
-    fun playFavorites(index: Int = 0) {
-        val list = favorites.value
+    fun playFavoriteList(listId: String, index: Int = 0) {
+        val list = favoriteLists.value.firstOrNull { it.id == listId }?.videos ?: return
         val c = controller?.takeIf { it.isConnected } ?: return
         if (index !in list.indices) return
         cancelDetailRequest()
